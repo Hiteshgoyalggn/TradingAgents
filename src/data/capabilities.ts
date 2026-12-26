@@ -434,7 +434,7 @@ export const PROFILE_FIELDS = [
   "avg_return_5y",
   "beta_3y",
 ] as const;
-type Profile = {
+export type Profile = {
   instrument?: Instrument | null;
   field_states?: FieldStates;
   dataset_status?: { complete?: boolean | null; complete_reason?: string | null } | null;
@@ -535,7 +535,7 @@ type InstitutionalHolders = {
 
 // Corporate actions ----------------------------------------------------------------------------
 
-type CorporateAction = {
+export type CorporateAction = {
   /** The first session the action is effective in. */
   ex_date: string;
   /** "split" or "dividend" (a special dividend reads as a dividend). */
@@ -548,7 +548,7 @@ type CorporateAction = {
   revised: boolean;
   field_states?: FieldStates;
 };
-type CorporateActionList = {
+export type CorporateActionList = {
   instrument?: Instrument | null;
   actions: CorporateAction[];
   /** The newest session the listing's daily bars hold, and whether an update is overdue. */
