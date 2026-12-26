@@ -21,6 +21,7 @@ import type {
   CorporateActionList,
   DailyBars,
   DataProvider,
+  Profile,
   Quote,
   QuoteBatch,
   Statement,
@@ -28,6 +29,7 @@ import type {
 import { DataError } from "../errors.js";
 import { IndiaClient } from "./client.js";
 import { statementOf } from "./fundamentals.js";
+import { profileOf } from "./profiles.js";
 import { type IndiaListing, NAME, resolve, unavailable } from "./symbols.js";
 
 export type IndiaProviderOptions = {
@@ -113,6 +115,25 @@ export function indiaProvider(options: IndiaProviderOptions): DataProvider {
             periodType: query.periodType,
             limit: query.limit,
           }),
+      },
+      profiles: {
+        /**
+         * What the company is, what it is worth and how it earns: the other half of what the Equity
+         * Research agent reads, beside the statements.
+         */
+        profile: async (symbol): Promise<Profile> => profileOf(client, resolve(symbol)),
+        /**
+         * Refused, not fetched. FMP's analyst coverage and earnings calendar are built on US
+         * estimate and filing feeds, and nothing confirms either carries Indian listings. The next
+         * board-meeting and results dates come from the exchanges, which this provider does not read
+         * yet, so the honest answer is that they are not here.
+         */
+        analyst: async (symbol) => {
+          throw pending("analyst consensus", resolve(symbol));
+        },
+        calendar: async (symbol) => {
+          throw pending("the earnings calendar", resolve(symbol));
+        },
       },
     },
   };

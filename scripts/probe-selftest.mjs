@@ -103,6 +103,65 @@ const GOOD = {
   basis: null,
 };
 
+console.log("\nthe ratio endpoints the profiles capability depends on");
+
+const RATIOS_OK = { priceToEarningsRatioTTM: 24.6, dividendPayoutRatioTTM: 0.094, dividendYieldTTM: 0.0081 };
+const METRICS_OK = { returnOnEquityTTM: 0.089 };
+
+await check("both ratio endpoints answering is a pass", async () => {
+  const r = await probe(stub({ ...GOOD, ratios: RATIOS_OK, metrics: METRICS_OK }), "RELIANCE", "NSE", 1000);
+  assert.equal(r.checks.ratios, "pass");
+  assert.equal(r.checks.metrics, "pass");
+});
+
+await check("a vendor without those endpoints is not marked down for it", async () => {
+  // GOOD has no ratios or metrics keys at all, which is a vendor that does not offer them.
+  const r = await probe(stub(GOOD), "RELIANCE", "NSE", 1000);
+  assert.equal(r.checks.ratios, "-");
+  assert.equal(r.checks.metrics, "-");
+});
+
+await check("an endpoint that answers null fails, because the fields would be empty", async () => {
+  const r = await probe(stub({ ...GOOD, ratios: null, metrics: METRICS_OK }), "RELIANCE", "NSE", 1000);
+  assert.equal(r.checks.ratios, "FAIL");
+  assert.match(r.notes.join(" "), /ratios-ttm returned nothing/);
+});
+
+await check("a zero ratio warns rather than passing, since FMP uses 0 for not computed", async () => {
+  const r = await probe(
+    stub({ ...GOOD, ratios: { ...RATIOS_OK, priceToEarningsRatioTTM: 0 }, metrics: METRICS_OK }),
+    "RELIANCE",
+    "NSE",
+    1000,
+  );
+  assert.equal(r.checks.ratios, "warn");
+  assert.match(r.notes.join(" "), /0, which FMP uses for not computed/);
+});
+
+await check("a payout ratio beside a zero yield is reported as impossible", async () => {
+  const r = await probe(
+    stub({ ...GOOD, ratios: { ...RATIOS_OK, dividendYieldTTM: 0 }, metrics: METRICS_OK }),
+    "RELIANCE",
+    "NSE",
+    1000,
+  );
+  assert.match(r.notes.join(" "), /cannot both hold/);
+});
+
+await check("a company paying nothing raises no such note", async () => {
+  const r = await probe(
+    stub({
+      ...GOOD,
+      ratios: { ...RATIOS_OK, dividendPayoutRatioTTM: 0, dividendYieldTTM: 0 },
+      metrics: METRICS_OK,
+    }),
+    "RELIANCE",
+    "NSE",
+    1000,
+  );
+  assert.ok(!r.notes.join(" ").includes("cannot both hold"), r.notes.join(" "));
+});
+
 await check("clean data passes every check it can", async () => {
   const r = await probe(stub(GOOD), "RELIANCE", "NSE", 1000);
   assert.equal(r.checks.resolves, "pass");

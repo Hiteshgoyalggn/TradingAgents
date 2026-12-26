@@ -12,17 +12,18 @@ only, to cover Indian listings.
 
 ## Layout
 
-This is a fork of upstream TradingAgents, cut from **`d25ed95` (v1.0.4)** as a shallow clone. `origin`
-still points at `TauricResearch/TradingAgents`: point it at your own fork before pushing, and never
-push to upstream.
+This is a fork of upstream TradingAgents, cut from **`d25ed95` (v1.0.4)** as a shallow clone.
+`origin` is `Hiteshgoyalggn/TradingAgents`; `upstream` is `TauricResearch/TradingAgents`. Never push
+to `upstream`. The history is one commit deep: run `git fetch --unshallow` before anything that needs
+it.
 
-| Path                                   | What                                                                                                                                              |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/data/india/`                      | The India provider: `symbols.ts` (which keys it serves), `client.ts` (transport), `fundamentals.ts` (`statements` over FMP).                      |
-| `docs/india-provider-spec.md`          | The design: provider contract, wiring, capability-by-capability mapping, source survey, build order. Read this before touching `src/data/india/`. |
-| `scripts/india-routing-check.ts`       | The offline proof of the provider: 38 checks, no network.                                                                                         |
-| `scripts/probe-india-fundamentals.mjs` | Tests a data vendor's Indian fundamentals before paying for it. Zero deps, plain `node`.                                                          |
-| `scripts/probe-selftest.mjs`           | Proves the probe offline, no key, no network.                                                                                                     |
+| Path                                   | What                                                                                                                                                              |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/data/india/`                      | The India provider: `symbols.ts` (which keys it serves), `client.ts` (transport), `fundamentals.ts` (`statements` over FMP), `profiles.ts` (`profiles` over FMP). |
+| `docs/india-provider-spec.md`          | The design: provider contract, wiring, capability-by-capability mapping, source survey, build order. Read this before touching `src/data/india/`.                 |
+| `scripts/india-routing-check.ts`       | The offline proof of the provider: 50 checks, no network.                                                                                                         |
+| `scripts/probe-india-fundamentals.mjs` | Tests a data vendor's Indian fundamentals before paying for it. Zero deps, plain `node`.                                                                          |
+| `scripts/probe-selftest.mjs`           | Proves the probe offline, no key, no network.                                                                                                                     |
 
 ## Commands
 
@@ -30,8 +31,8 @@ Run from the repository root.
 
 ```bash
 npm run typecheck && npm run lint                            # the repo's CI gate minus compile
-./node_modules/.bin/bun scripts/india-routing-check.ts       # 38 checks, offline
-PROBE_API_KEY=self-test-key-not-real node scripts/probe-selftest.mjs          # 31 checks, offline
+./node_modules/.bin/bun scripts/india-routing-check.ts       # 50 checks, offline
+PROBE_API_KEY=self-test-key-not-real node scripts/probe-selftest.mjs          # 37 checks, offline
 PROBE_API_KEY=<fmp-key> node scripts/probe-india-fundamentals.mjs --vendor fmp  # needs a real key
 ```
 
@@ -46,8 +47,10 @@ makes a request, that is itself a failure.
 | 1     | `corporateActions`                           | built in the **Yahoo** provider, **live-checked**                 |
 | 2     | `quotes`, `priceHistory`                     | **already work** through Yahoo for `.NS`/`.BO`, live-checked      |
 | 3     | `statements`                                 | built (`src/data/india/fundamentals.ts`), **fixture-tested only** |
+| 4     | `profiles`                                   | built (`src/data/india/profiles.ts`), **fixture-tested only**     |
 
-Stage 3 has never run against a live key. Say "written and tested against fixtures", not "working".
+Stages 3 and 4 have never run against a live key. Say "written and tested against fixtures",
+not "working".
 
 Not built, and deliberately so: `filings.section` (hardcoded to US 10-K structure), `ownership`
 (Form 4 / 13F schemas), `crossSections` (CIK + GICS + `us-gaap`). See `docs/india-provider-spec.md` section 5.
@@ -79,6 +82,21 @@ a log or a shell history. The probe enforces this and tests for leaks.
 **FMP admits statements are sometimes scaled by 1,000 or 1,000,000.** `scaleSuspects()` detects it
 as a thousandfold step between neighbouring periods — an absolute magnitude threshold would be wrong
 inside a provider, since a small company genuinely has small revenue.
+
+**FMP returns `0` for a ratio it did not compute.** Its own documented example gives Apple a
+dividend payout ratio of 11.9% beside a dividend yield of 0. `suspectZeros()` in
+`src/data/india/profiles.ts` reports such a field missing instead: a ratio with no possible zero
+(P/E, PEG, P/B, P/S) that comes back 0, and a zero dividend yield only when the payout ratio or last
+dividend is positive — so a company that really pays nothing keeps its zero.
+
+**FMP's sector and industry are not GICS.** They are FMP's own labels. `industry_group` and
+`sub_industry` are deliberately left unset, because `crossSections` screens on real GICS codes and a
+guessed one misfiles a company silently.
+
+**FMP's docs slug and endpoint path differ more than once.** The company profile is documented at
+`/developer/docs/stable/profile-symbol` and served at `/stable/profile`; TTM ratios are documented at
+`/developer/docs/stable/metrics-ratios-ttm` and served at `/stable/ratios-ttm`. Guessing the docs URL
+from the endpoint gives a 404.
 
 **Tests live in `scripts/`, not `src/`.** `tsconfig.json` sets `"types": ["node"]`, so anything in
 `src/` importing `bun:test` fails typecheck; `scripts/tsconfig.json` sets `"types": ["bun"]` and is

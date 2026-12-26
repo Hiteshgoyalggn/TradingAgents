@@ -108,6 +108,10 @@ export const VENDORS = {
       balance: `https://financialmodelingprep.com/stable/balance-sheet-statement?symbol=${symbol}&period=annual&limit=2`,
       cash: `https://financialmodelingprep.com/stable/cash-flow-statement?symbol=${symbol}&period=annual&limit=2`,
       profile: `https://financialmodelingprep.com/stable/profile?symbol=${symbol}`,
+      // The two the `profiles` capability reads beside the company profile. Without them a profile
+      // carries nine fields instead of twenty-four, so whether they cover Indian names matters.
+      ratios: `https://financialmodelingprep.com/stable/ratios-ttm?symbol=${symbol}`,
+      metrics: `https://financialmodelingprep.com/stable/key-metrics-ttm?symbol=${symbol}`,
       // Where else the same ticker is listed: the cleanest test of whether NSE and BSE are served.
       variants: `https://financialmodelingprep.com/stable/search-exchange-variants?symbol=${symbol.split(".")[0]}`,
     }),
@@ -135,6 +139,8 @@ export const VENDORS = {
         // FMP states neither consolidated nor standalone anywhere in these payloads.
         basis: null,
         venues: variants.map((row) => row.exchangeShortName ?? row.exchange ?? null).filter(Boolean),
+        ratios: asArray(raw.ratios)[0] ?? null,
+        metrics: asArray(raw.metrics)[0] ?? null,
       };
     },
   },
@@ -386,6 +392,42 @@ export async function probe(vendor, ticker, venue, timeout) {
     }
   }
 
+  /**
+   * The two endpoints the `profiles` capability reads for its ratios and returns.
+   *
+   * A zero is not treated as an answer. FMP's own documented example returns Apple with a dividend
+   * payout ratio of 11.9% and a dividend yield of 0, so a 0 here means "not computed", and a row of
+   * zeroes is worth less than no row at all because it looks like data.
+   */
+  const ratioCheck = (row, field, label) => {
+    if (row === undefined) return NONE;
+    if (!row || typeof row !== "object") {
+      result.notes.push(`${label} returned nothing, so those profile fields would be empty`);
+      return FAIL;
+    }
+    const value = num(row[field]);
+    if (value === null || value === 0) {
+      result.notes.push(
+        `${label} answered but ${field} is ${value === 0 ? "0, which FMP uses for not computed" : "absent"}`,
+      );
+      return WARN;
+    }
+    return PASS;
+  };
+  result.checks.ratios = ratioCheck(read.ratios, "priceToEarningsRatioTTM", "ratios-ttm");
+  result.checks.metrics = ratioCheck(read.metrics, "returnOnEquityTTM", "key-metrics-ttm");
+
+  // The inconsistency that proves a zero cannot be believed, reported where it shows up.
+  if (read.ratios && typeof read.ratios === "object") {
+    const payout = num(read.ratios.dividendPayoutRatioTTM);
+    const yield_ = num(read.ratios.dividendYieldTTM);
+    if (payout !== null && payout > 0 && yield_ === 0) {
+      result.notes.push(
+        `ratios-ttm reports a payout ratio of ${payout} with a dividend yield of 0, which cannot both hold — the provider reports that yield as missing`,
+      );
+    }
+  }
+
   // Nothing seen so far states it, so this is a reminder rather than a measurement.
   result.checks.basis = read.basis === null ? WARN : PASS;
 
@@ -419,6 +461,8 @@ export const COLUMNS = [
   "statements",
   "balances",
   "venues",
+  "ratios",
+  "metrics",
   "basis",
   "agrees",
 ];

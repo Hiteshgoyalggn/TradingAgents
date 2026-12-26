@@ -21,7 +21,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } 
   statements: ["india", "tauric"],
   filings: ["tauric"],
   news: ["tauric"],
-  profiles: ["tauric"],
+  profiles: ["india", "tauric"],
   ownership: ["tauric"],
   corporateActions: ["india", "tauric", "yahoo"],
   technicals: ["tauric"],

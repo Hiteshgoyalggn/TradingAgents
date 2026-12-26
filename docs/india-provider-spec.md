@@ -12,8 +12,8 @@ you build against it.
 
 **Built so far:** stage 0 (routing, venue resolution, the provider skeleton,
 `scripts/india-routing-check.ts`), stage 1 (`corporateActions`, from Yahoo, no key) and stage 3
-(`statements`, over FMP's stable API — written and tested against fixtures, not yet run against a
-live key). 38/38 checks pass; `npm run typecheck` and `npm run lint` are clean.
+(`statements`) and stage 4 (`profiles`), both over FMP's stable API — written and tested against
+fixtures, neither yet run against a live key. 50/50 checks pass; `npm run typecheck` and `npm run lint` are clean.
 
 ---
 
@@ -295,7 +295,7 @@ and announcements are PDFs. Options, in order of honesty:
 Do not fabricate a section mapping. A `risk_factors` that is really a random PDF page is worse
 than nothing, because the citation system will make it look sourced.
 
-### 4.5 `profiles` — P1
+### 4.5 `profiles` — **BUILT** (`src/data/india/profiles.ts`, FMP, fixture-tested)
 
 ```ts
 profile(symbol): Promise<Profile>      // 40 declared fields
@@ -315,6 +315,33 @@ now and keep the source's own label alongside it.
 `analyst` and `calendar` return untyped records, so they are permissive. `calendar` is worth
 doing early: the next board-meeting / results date is available from the exchanges and is
 directly useful to the Equity Research agent.
+
+**As built.** Three FMP stable calls make one profile, so a profile costs up to three requests:
+`/stable/profile` (sector, industry, country, currency, market cap, beta, employees, website,
+description), `/stable/ratios-ttm` (P/E, PEG, P/B, P/S, net and operating margin, debt/equity,
+current and quick ratio, dividend rate and yield, payout ratio, enterprise value) and
+`/stable/key-metrics-ttm` (return on assets, return on equity). The company call must succeed; the
+two metric calls may fail without taking the profile with them, and the fields they would have
+filled carry the reason in `field_states`. 24 of the contract's 46 fields are filled; each of the
+other 22 has an entry in `ABSENT` saying what would be needed.
+
+**GICS is left empty, not guessed.** FMP returns one sector label and one industry label of its own
+classification. `industry_group` and `sub_industry` stay unset and `dataset_status.complete` is
+`false` with that as the reason, because `crossSections` screens on real GICS codes and a guessed
+code would put a company in the wrong screen silently.
+
+**A zero is not an answer.** FMP returns `0` for ratios it did not compute. Its own documented
+example shows Apple with `dividendPayoutRatioTTM` 0.1189 and `dividendYieldTTM` 0, which cannot both
+be true. `suspectZeros()` applies two rules: a ratio with no possible zero (P/E, PEG, P/B, P/S) that
+comes back 0 is reported missing; and a zero dividend yield or per-share dividend is reported
+missing only when the payout ratio or last dividend is positive, so a company that genuinely pays
+nothing keeps its zero. Both branches are tested, and the probe reports the inconsistency when it
+sees it live.
+
+`analyst` and `calendar` are implemented and refuse with `unavailable`. FMP's analyst coverage and
+earnings calendar are built on US estimate and filing feeds and nothing confirms either carries
+Indian listings; the next board-meeting and results dates come from the exchanges, which this
+provider does not read.
 
 ### 4.6 `corporateActions` — **BUILT** (from Yahoo, no key)
 
@@ -503,15 +530,15 @@ cost is lower than the rework.
 
 ## 7. Build order
 
-| Stage  | Work                                                                                 | Unlocks                                                                                                                                                                                                                                                         |
-| ------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0**  | `symbols.ts` + `client.ts` + the 4 wiring edits + a provider that implements nothing | Fall-through proven: Indian symbols routed, US symbols untouched. Test this before anything else.                                                                                                                                                               |
-| **1**  | ~~`corporateActions`~~ **done**                                                      | Built in the Yahoo provider, no key, live-checked. Validates the whole shape end to end.                                                                                                                                                                        |
-| **2**  | `priceHistory` + `quotes`                                                            | **Already working through Yahoo for `.NS`/`.BO`** — live-checked. Build an Indian source here only for intraday depth or better adjustment. Quant Research and Risk agents, all of `src/compute/`, all 22 technical indicators: ~70% of the analytical surface. |
-| **3**  | `statements` **written** (`src/data/india/fundamentals.ts`)                          | **Equity Research agent.** Mapped to FMP's stable API and tested against fixtures. What remains is one live run with a key to confirm coverage and depth. Valuation, DCF, relative valuation, earnings review.                                                  |
-| **4**  | `profiles` + `calendar` + `filings.list`                                             | Company snapshot, filing review, earnings preview skills.                                                                                                                                                                                                       |
-| **5**  | `news.articles`, `macroSeries`, `markets.view`                                       | Macro Strategy agent, market brief, sector review.                                                                                                                                                                                                              |
-| **v2** | `crossSections`, a new India-native `shareholding` capability, `filings.section`     | Screens, ownership analysis.                                                                                                                                                                                                                                    |
+| Stage  | Work                                                                                      | Unlocks                                                                                                                                                                                                                                                         |
+| ------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0**  | `symbols.ts` + `client.ts` + the 4 wiring edits + a provider that implements nothing      | Fall-through proven: Indian symbols routed, US symbols untouched. Test this before anything else.                                                                                                                                                               |
+| **1**  | ~~`corporateActions`~~ **done**                                                           | Built in the Yahoo provider, no key, live-checked. Validates the whole shape end to end.                                                                                                                                                                        |
+| **2**  | `priceHistory` + `quotes`                                                                 | **Already working through Yahoo for `.NS`/`.BO`** — live-checked. Build an Indian source here only for intraday depth or better adjustment. Quant Research and Risk agents, all of `src/compute/`, all 22 technical indicators: ~70% of the analytical surface. |
+| **3**  | `statements` **written** (`src/data/india/fundamentals.ts`)                               | **Equity Research agent.** Mapped to FMP's stable API and tested against fixtures. What remains is one live run with a key to confirm coverage and depth. Valuation, DCF, relative valuation, earnings review.                                                  |
+| **4**  | `profiles` **written** (`src/data/india/profiles.ts`), `calendar` + `filings.list` remain | Company snapshot built: sector, valuation, margins and returns. Filing review and earnings preview still need a source.                                                                                                                                         |
+| **5**  | `news.articles`, `macroSeries`, `markets.view`                                            | Macro Strategy agent, market brief, sector review.                                                                                                                                                                                                              |
+| **v2** | `crossSections`, a new India-native `shareholding` capability, `filings.section`          | Screens, ownership analysis.                                                                                                                                                                                                                                    |
 
 Stage 2 alone is a usable Indian quant research terminal — and, as it turns out, Yahoo already
 provides it. **Stage 3 is the only stage that truly needs a paid Indian data source,** and it is the

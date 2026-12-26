@@ -17,6 +17,7 @@ import type { DataProvider, Quote } from "../src/data/capabilities.js";
 import { DataError } from "../src/data/errors.js";
 import type { IndiaClient } from "../src/data/india/client.js";
 import { scaleSuspects, statementOf } from "../src/data/india/fundamentals.js";
+import { buildProfile, profileOf, suspectZeros } from "../src/data/india/profiles.js";
 import { indiaProvider } from "../src/data/india/provider.js";
 import { resolve, serves } from "../src/data/india/symbols.js";
 import { route } from "../src/data/router.js";
@@ -73,6 +74,9 @@ const stub: DataProvider = {
         quotes: instruments.map((instrument) => ({ instrument, quote: QUOTE })),
         errors: [],
       }),
+    },
+    profiles: {
+      profile: async (symbol) => ({ instrument: { key: symbol }, sector: "StubSector" }),
     },
   },
 };
@@ -482,6 +486,201 @@ await check("the balance sheet maps the lines its own answer carries", async () 
   assert.equal(liabilities + equity, 1.8e13);
   // A line FMP did not return reads as null, never as zero.
   assert.equal(of("Cash and cash equivalents"), null);
+});
+
+console.log("\nprofiles \u2014 three FMP calls into one company profile");
+
+/** FMP's company profile, in the shape its documented example returns. */
+const COMPANY = {
+  symbol: "RELIANCE.NS",
+  price: 1228.8,
+  marketCap: 16_600_000_000_000,
+  beta: 0.72,
+  lastDividend: 10,
+  companyName: "Reliance Industries Limited",
+  currency: "INR",
+  cik: "",
+  isin: "INE002A01018",
+  exchangeFullName: "National Stock Exchange of India",
+  exchange: "NSE",
+  industry: "Oil & Gas Integrated",
+  website: "https://www.ril.com",
+  description: "Reliance Industries Limited operates across energy, petrochemicals, retail and telecom.",
+  sector: "Energy",
+  country: "IN",
+  fullTimeEmployees: "389000",
+  isActivelyTrading: true,
+  isEtf: false,
+  isFund: false,
+};
+
+const RATIOS = {
+  symbol: "RELIANCE.NS",
+  netProfitMarginTTM: 0.078,
+  operatingProfitMarginTTM: 0.112,
+  currentRatioTTM: 1.18,
+  quickRatioTTM: 0.74,
+  priceToEarningsRatioTTM: 24.6,
+  priceToBookRatioTTM: 2.1,
+  priceToSalesRatioTTM: 1.74,
+  priceToEarningsGrowthRatioTTM: 1.4,
+  debtToEquityRatioTTM: 0.41,
+  dividendPayoutRatioTTM: 0.094,
+  dividendYieldTTM: 0.0081,
+  dividendPerShareTTM: 10,
+  enterpriseValueTTM: 18_900_000_000_000,
+};
+
+const METRICS = {
+  symbol: "RELIANCE.NS",
+  returnOnAssetsTTM: 0.044,
+  returnOnEquityTTM: 0.089,
+};
+
+/** A client whose answers are fixtures, recording every path asked for. */
+function fmpProfileStub(answers: Record<string, unknown>) {
+  const asked: { path: string; query: Record<string, unknown> }[] = [];
+  const client = {
+    get: async (path: string, query: Record<string, unknown>) => {
+      asked.push({ path, query });
+      const answer = answers[path];
+      if (answer instanceof DataError) throw answer;
+      return answer;
+    },
+  } as unknown as IndiaClient;
+  return { client, asked };
+}
+
+const ALL_THREE = { profile: [COMPANY], "ratios-ttm": [RATIOS], "key-metrics-ttm": [METRICS] };
+
+await check("all three FMP endpoints are asked, each for the .NS symbol", async () => {
+  const { client, asked } = fmpProfileStub(ALL_THREE);
+  await profileOf(client, resolve("XNSE:RELIANCE"));
+  assert.deepEqual(asked.map((a) => a.path).sort(), ["key-metrics-ttm", "profile", "ratios-ttm"]);
+  assert.ok(
+    asked.every((a) => a.query.symbol === "RELIANCE.NS"),
+    "a call used the wrong symbol",
+  );
+});
+
+await check("a BSE listing asks for the .BO symbol", async () => {
+  const { client, asked } = fmpProfileStub(ALL_THREE);
+  await profileOf(client, resolve("XBOM:RELIANCE"));
+  assert.ok(asked.every((a) => a.query.symbol === "RELIANCE.BO"));
+});
+
+await check("the fields the three answers carry are mapped", async () => {
+  const { client } = fmpProfileStub(ALL_THREE);
+  const answer = await profileOf(client, resolve("XNSE:RELIANCE"));
+  assert.equal(answer.sector, "Energy");
+  assert.equal(answer.industry, "Oil & Gas Integrated");
+  assert.equal(answer.financial_currency, "INR");
+  assert.equal(answer.market_cap, 16_600_000_000_000);
+  assert.equal(answer.pe_ratio, 24.6);
+  assert.equal(answer.return_on_equity, 0.089);
+  // fullTimeEmployees arrives as a string and must not stay one.
+  assert.equal(answer.employees, 389_000);
+  assert.equal(answer.instrument?.name, "Reliance Industries Limited");
+  assert.equal(answer.instrument?.venue, "XNSE");
+});
+
+await check("every field the contract asks for and FMP lacks says why", async () => {
+  const { client } = fmpProfileStub(ALL_THREE);
+  const answer = await profileOf(client, resolve("XNSE:RELIANCE"));
+  const states = answer.field_states ?? {};
+  for (const field of [
+    "industry_group",
+    "sub_industry",
+    "shares_outstanding",
+    "institutional_ownership",
+    "market_cap_basis",
+  ]) {
+    const reason = states[field]?.reason;
+    assert.ok(reason, `${field} is neither filled nor explained`);
+  }
+  // A field that was filled carries no excuse.
+  assert.equal(states.pe_ratio, undefined);
+});
+
+await check("the GICS hierarchy is left empty rather than guessed", async () => {
+  const { client } = fmpProfileStub(ALL_THREE);
+  const answer = await profileOf(client, resolve("XNSE:RELIANCE"));
+  assert.equal(answer.industry_group, undefined);
+  assert.equal(answer.sub_industry, undefined);
+  assert.equal(answer.dataset_status?.complete, false);
+  assert.match(String(answer.dataset_status?.complete_reason), /not GICS/);
+});
+
+await check("a zero price-to-book is read as not computed, not as a fact", () => {
+  const suspect = suspectZeros({ ...RATIOS, priceToBookRatioTTM: 0 }, COMPANY);
+  assert.ok(suspect.has("price_to_book"));
+  const answer = buildProfile(
+    resolve("XNSE:RELIANCE"),
+    COMPANY,
+    { ...RATIOS, priceToBookRatioTTM: 0 },
+    METRICS,
+  );
+  assert.equal(answer.price_to_book, undefined);
+  assert.match(String(answer.field_states?.price_to_book?.reason), /not a possible value/);
+});
+
+await check("FMP's own Apple case is caught: a zero yield beside a positive payout", () => {
+  // From FMP's documented example: dividendPayoutRatioTTM 0.1189 with dividendYieldTTM 0, which
+  // cannot both be true. The yield is reported missing rather than as zero.
+  const broken = { ...RATIOS, dividendYieldTTM: 0, dividendPerShareTTM: 0 };
+  const suspect = suspectZeros(broken, COMPANY);
+  assert.ok(suspect.has("dividend_yield"), "a zero yield beside a positive payout was believed");
+  assert.ok(suspect.has("dividend_rate"));
+  const answer = buildProfile(resolve("XNSE:RELIANCE"), COMPANY, broken, METRICS);
+  assert.equal(answer.dividend_yield, undefined);
+});
+
+await check("a company that truly pays nothing keeps its zero", () => {
+  const nonPayer = { ...RATIOS, dividendPayoutRatioTTM: 0, dividendYieldTTM: 0, dividendPerShareTTM: 0 };
+  const suspect = suspectZeros(nonPayer, { ...COMPANY, lastDividend: 0 });
+  assert.equal(suspect.has("dividend_yield"), false, "a real zero was thrown away");
+  const answer = buildProfile(resolve("XNSE:RELIANCE"), { ...COMPANY, lastDividend: 0 }, nonPayer, METRICS);
+  assert.equal(answer.dividend_yield, 0);
+});
+
+await check("a failed ratios call costs its fields, never the profile", async () => {
+  const { client } = fmpProfileStub({
+    profile: [COMPANY],
+    "ratios-ttm": new DataError("rate_limited", "too many requests", { source: "India" }),
+    "key-metrics-ttm": [METRICS],
+  });
+  const answer = await profileOf(client, resolve("XNSE:RELIANCE"));
+  assert.equal(answer.sector, "Energy");
+  assert.equal(answer.return_on_equity, 0.089);
+  assert.equal(answer.pe_ratio, undefined);
+  assert.match(String(answer.field_states?.pe_ratio?.reason), /rate_limited/);
+});
+
+await check("an empty profile answer is no_data, which ends the chain", async () => {
+  const { client } = fmpProfileStub({ profile: [], "ratios-ttm": [RATIOS], "key-metrics-ttm": [METRICS] });
+  await assert.rejects(
+    () => profileOf(client, resolve("XNSE:RELIANCE")),
+    (error: unknown) => error instanceof DataError && error.kind === "no_data",
+  );
+});
+
+await check("a BSE scrip code is refused before any request", async () => {
+  const { client, asked } = fmpProfileStub(ALL_THREE);
+  await assert.rejects(
+    () => profileOf(client, resolve("XBOM:500325")),
+    (error: unknown) => error instanceof DataError && error.kind === "unsupported",
+  );
+  assert.equal(asked.length, 0, "a scrip code reached FMP");
+});
+
+await check("a US symbol still falls past India to the next provider", async () => {
+  // India must refuse it locally, with `unsupported`, so the router goes on and US coverage is
+  // untouched by putting India first. The stub standing in for Tauric is what proves it arrived.
+  const answer = await capabilities.profiles.profile("AAPL");
+  assert.deepEqual(answer.after, ["India"]);
+  assert.equal(answer.source, "StubTauric");
+  assert.equal(answer.data.sector, "StubSector");
+  assert.equal(requests, 0, "India reached for the network on a US symbol");
 });
 
 console.log("\nno network");
