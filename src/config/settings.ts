@@ -87,6 +87,8 @@ export type Settings = {
    */
   namedBy?: string;
   tauricKey?: string;
+  /** The India provider's data key, from the environment only; it serves no model. */
+  indiaKey?: string;
   /** Whether sessions are copied to Tauric. Off unless set on; an unreadable value is off. */
   sync: boolean;
   /** Whether sync was set at all (on or off); until it is, an interactive run asks. */
@@ -159,6 +161,8 @@ export async function loadSettings(
   ) as { [P in HostedProvider]?: string };
   // Tauric's key serves its data as well as its model.
   const tauricKey = hostedKeys.tauric;
+  // The India provider's key serves data only, so it is read from the environment, not the model credentials.
+  const indiaKey = keyFromEnv(ENV.indiaKey);
 
   // "provider-default" leaves it to the provider, over a level the file sets.
   const reasoningSetting = flags.reasoning ?? file.reasoning;
@@ -306,6 +310,7 @@ export async function loadSettings(
           ? { namedBy: CONFIG_FILE }
           : {}),
     ...(tauricKey ? { tauricKey } : {}),
+    ...(indiaKey ? { indiaKey } : {}),
     sync,
     syncAsked,
     autoUpdate: file.autoUpdate === "on",

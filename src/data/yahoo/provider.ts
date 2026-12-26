@@ -14,7 +14,16 @@
 import YahooFinance from "yahoo-finance2";
 import { addDays, errorText } from "../../contracts/index.js";
 import { REQUEST_MS } from "../../contracts/limits.js";
-import type { Call, DailyBar, DailyBars, DataProvider, Instrument, Quote } from "../capabilities.js";
+import type {
+  Call,
+  CorporateAction,
+  CorporateActionList,
+  DailyBar,
+  DailyBars,
+  DataProvider,
+  Instrument,
+  Quote,
+} from "../capabilities.js";
 import { DataError } from "../errors.js";
 import { parseInstrument } from "../instrument-key.js";
 
@@ -51,7 +60,7 @@ export type YahooClient = {
   quote(symbol: string, options?: unknown, module?: { fetchOptions?: RequestInit }): Promise<YahooQuote>;
   chart(
     symbol: string,
-    options: { period1: string; period2: string; interval: "1d" },
+    options: { period1: string; period2: string; interval: "1d"; events?: string },
     module?: { fetchOptions?: RequestInit },
   ): Promise<YahooChart>;
 };
@@ -98,6 +107,11 @@ type YahooChart = {
     volume?: number | null;
     adjclose?: number | null;
   }[];
+  /** Only when `events` was asked for: the actions Yahoo reports over the window. */
+  events?: {
+    dividends?: { date: Date; amount?: number | null }[];
+    splits?: { date: Date; numerator?: number | null; denominator?: number | null }[];
+  };
 };
 
 export function yahooProvider(
@@ -118,6 +132,70 @@ export function yahooProvider(
     if (!listing.venues.includes(answer.meta.exchangeName ?? ""))
       throw elsewhere(symbol, answer.meta.fullExchangeName);
     return bars(answer, window, now());
+  };
+  /**
+   * Splits and cash distributions Yahoo reports for a listing, with the newest session its bars hold.
+   *
+   * Yahoo reports an Indian bonus issue as a split, because that is its economic shape: a 1:1 bonus
+   * arrives as `2:1`, which is what `value` asks for (shares after over shares before). Dividend
+   * amounts come already restated for later splits, which is also what `value` asks for; see
+   * `CorporateAction` in data/capabilities.ts.
+   */
+  const actions = async (symbol: string, signal?: AbortSignal): Promise<CorporateActionList> => {
+    const listing = listingOf(symbol);
+    const answer = await called(() =>
+      client.chart(
+        listing.yahoo,
+        // From Yahoo's own start for the listing, so the list is not cut by a window the caller never gave.
+        {
+          period1: "1970-01-01",
+          period2: addDays(localDate(now(), undefined), 1),
+          interval: "1d",
+          events: "div|split",
+        },
+        { fetchOptions: signal ? { signal } : {} },
+      ),
+    );
+    if (!listing.venues.includes(answer.meta.exchangeName ?? "")) {
+      throw elsewhere(symbol, answer.meta.fullExchangeName);
+    }
+    const zone = answer.meta.exchangeTimezoneName;
+    const currency = instrumentOf(answer.meta).currency ?? null;
+    const splits: CorporateAction[] = (answer.events?.splits ?? []).flatMap((split) => {
+      const { numerator, denominator } = split;
+      if (!numerator || !denominator) return [];
+      return [
+        {
+          ex_date: localDate(split.date, zone),
+          action_type: "split",
+          value: numerator / denominator,
+          unit: "ratio",
+          // Yahoo does not report a revision, so none is claimed.
+          revised: false,
+        },
+      ];
+    });
+    const dividends: CorporateAction[] = (answer.events?.dividends ?? []).flatMap((dividend) =>
+      typeof dividend.amount === "number" && Number.isFinite(dividend.amount)
+        ? [
+            {
+              ex_date: localDate(dividend.date, zone),
+              action_type: "dividend",
+              value: dividend.amount,
+              unit: currency,
+              revised: false,
+            },
+          ]
+        : [],
+    );
+    const bars = answer.quotes.map((row) => localDate(row.date, zone)).sort();
+    return {
+      instrument: instrumentOf(answer.meta),
+      actions: [...splits, ...dividends].sort((a, b) => a.ex_date.localeCompare(b.ex_date)),
+      through: bars.at(-1) ?? null,
+      // Yahoo does not say whether an update is overdue, so nothing is claimed either way.
+      stale: null,
+    };
   };
   const single = async (symbol: string, call?: Call): Promise<Quote> => {
     const listing = listingOf(symbol);
@@ -159,6 +237,9 @@ export function yahooProvider(
             ),
           };
         },
+      },
+      corporateActions: {
+        list: (symbol, call?) => actions(symbol, call?.signal),
       },
       priceHistory: {
         daily: (symbol, window, call?) => daily(symbol, window, call?.signal),

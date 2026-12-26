@@ -535,7 +535,7 @@ type InstitutionalHolders = {
 
 // Corporate actions ----------------------------------------------------------------------------
 
-type CorporateAction = {
+export type CorporateAction = {
   /** The first session the action is effective in. */
   ex_date: string;
   /** "split" or "dividend" (a special dividend reads as a dividend). */
@@ -548,7 +548,7 @@ type CorporateAction = {
   revised: boolean;
   field_states?: FieldStates;
 };
-type CorporateActionList = {
+export type CorporateActionList = {
   instrument?: Instrument | null;
   actions: CorporateAction[];
   /** The newest session the listing's daily bars hold, and whether an update is overdue. */

@@ -18,6 +18,8 @@ export const ENV = {
   model: envName("MODEL"),
   modelKey: envName("MODEL_API_KEY"),
   tauricKey: "TAURIC_API_KEY",
+  /** The India provider's data key; it serves no model, so it is not a hosted provider's key. */
+  indiaKey: envName("INDIA_API_KEY"),
   sync: envName("SYNC"),
   /** Set to anything: no check for a newer release. */
   noUpdateCheck: envName("NO_UPDATE_CHECK"),
